@@ -1,6 +1,7 @@
 #include <cstring>
 #include <pspdisplay.h>
 #include <pspgu.h>
+#include <pspkernel.h>
 #include <pspiofilemgr.h>
 #include <pspnet.h>
 #include <pspnet_apctl.h>
@@ -12,6 +13,7 @@
 #include "config.h"
 #include "ftppsp.h"
 #include "g2d.h"
+#include "kubridge.h"
 #include "log.h"
 #include "utils.h"
 
@@ -90,6 +92,12 @@ namespace Flash {
 }
 
 namespace Net {
+    /* Stack is up. smb2net.prx uses it once StartSmb is done, so FTP must not tear it down. */
+    static bool net_held = false;
+    static bool smb_loaded = false;
+    /* smb0: was added to the FTP server's devices */
+    static bool ftp_smb = false;
+
     static int DisplayNetDialog(void) {
         int ret = 0;
         bool done = false;
@@ -187,10 +195,104 @@ namespace Net {
 
         if (R_FAILED(ret  = sceNetApctlGetState(&state))) {
             Log::Error("sceNetApctlGetState() failed: 0x%08x\n", ret);
-            return ret;
+            return false;
         }
 
         return (state == PSP_NET_APCTL_STATE_GOT_IP);
+    }
+
+    /* sceNetInit, sceNetInetInit, sceNetApctlInit. A second call is a no-op. */
+    static int EnsureNet(void) {
+        int ret = 0;
+
+        if (net_held)
+            return 0;
+
+        scePowerLock(0);
+        sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+        sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+
+        if (R_FAILED(ret = Init())) {
+            scePowerUnlock(0);
+            return ret;
+        }
+
+        net_held = true;
+        return 0;
+    }
+
+    static void ReleaseNet(void) {
+        if (!net_held)
+            return;
+
+        Exit();
+        sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
+        sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+        scePowerUnlock(0);
+        net_held = false;
+    }
+
+    bool SmbConfigured(void) {
+        static int configured = -1;
+        SceIoStat stat;
+
+        /* Asked every frame by the menu bar, so look once */
+        if (configured < 0)
+            configured = (sceIoGetstat("ms0:/SYS-CONF/SMB2.CNF", &stat) >= 0) ||
+                         (sceIoGetstat("ef0:/SYS-CONF/SMB2.CNF", &stat) >= 0);
+
+        return configured;
+    }
+
+    /* Loads and starts path from the app's folder, unless module name is running. */
+    static int LoadStartOnce(const char *path, const char *name) {
+        SceModule mod;
+        int ret = 0, status = 0;
+        SceUID modID = 0;
+
+        std::memset(&mod, 0, sizeof(mod));
+        if (kuKernelFindModuleByName(const_cast<char *>(name), &mod) >= 0)
+            return 0;
+
+        if (R_FAILED(ret = modID = kuKernelLoadModule(path, 0, nullptr))) {
+            Log::Error("kuKernelLoadModule(%s) failed: 0x%08x\n", path, ret);
+            return ret;
+        }
+
+        if (R_FAILED(ret = sceKernelStartModule(modID, 0, nullptr, &status, nullptr))) {
+            Log::Error("sceKernelStartModule(%s) failed: 0x%08x\n", path, ret);
+            sceKernelUnloadModule(modID);
+            return ret;
+        }
+
+        return 0;
+    }
+
+    /*
+     * smb2fs.prx is the kernel driver behind smb0:. smb2net.prx makes its
+     * socket calls on a user thread, as sceNetInet is a user library, so it
+     * needs sceNetInetInit() done first. Shares connect on the first look
+     * at smb0:, so the access point has to be up by then.
+     */
+    bool StartSmb(void) {
+        if (smb_loaded)
+            return true;
+        if (!SmbConfigured())
+            return false;
+        if (R_FAILED(EnsureNet()))
+            return false;
+        if (!IsConnected())
+            DisplayNetDialog();
+        if (!IsConnected())
+            return false;
+
+        if (R_FAILED(LoadStartOnce("smb2fs.prx", "smb2fs")))
+            return false;
+        if (R_FAILED(LoadStartOnce("smb2net.prx", "smb2net")))
+            return false;
+
+        smb_loaded = true;
+        return true;
     }
 
     bool InitFTP(char *string) {
@@ -198,11 +300,7 @@ namespace Net {
         char psp_ip[16] = {0};
         unsigned short int psp_port = 0;
 
-        scePowerLock(0);
-        sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-        sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-
-        if (R_FAILED(ret = Net::Init())) {
+        if (R_FAILED(ret = EnsureNet())) {
             std::snprintf(string, 27, "Net initialization Failed.");
             return false;
         }
@@ -225,6 +323,10 @@ namespace Net {
         else {
             ftppsp_add_device("ms0:");
         }
+
+        ftp_smb = smb_loaded;
+        if (ftp_smb)
+            ftppsp_add_device("smb0:");
 
         if (cfg.dev_options) {
             Flash::Init();
@@ -269,6 +371,10 @@ namespace Net {
         else
             ftppsp_del_device("ms0:");
 
+        if (ftp_smb)
+            ftppsp_del_device("smb0:");
+        ftp_smb = false;
+
         if (cfg.dev_options) {
             Flash::Exit();
             ftppsp_del_device("flash0:");
@@ -292,11 +398,9 @@ namespace Net {
         if (cfg.dev_options) {
             Flash::Exit();
         }
-        
-        Net::Exit();
-        
-        sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
-        sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
-        scePowerUnlock(0);
+
+        /* smb2net.prx is using the same stack. Leave it up. */
+        if (!smb_loaded)
+            ReleaseNet();
     }
 }
