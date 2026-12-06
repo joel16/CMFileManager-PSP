@@ -6,6 +6,7 @@
 #include "g2d.h"
 #include "gui.h"
 #include "log.h"
+#include "net.h"
 #include "textures.h"
 #include "utils.h"
 
@@ -21,72 +22,82 @@ namespace GUI {
             pos_x = pos_x_bounds;
     }
 
+    struct MenubarDev {
+        const char *label;
+        const char *cwd;
+        BROWSE_STATE state;
+        int secure;
+        const char *assign_dev;
+        const char *assign_block;
+        const char *assign_fs;
+        int umd;
+    };
+
+    /* Memory stick devices, then smb0:, then the developer devices. */
+    static int MenubarDevices(MenubarDev *dev, int maxn) {
+        int n = 0;
+
+        if (n < maxn) {
+            if (isPSPGo && !isMSInserted)
+                dev[n++] = { "ef0:/", "ef0:", BROWSE_STATE_INTERNAL, 0, nullptr, nullptr, nullptr, 0 };
+            else
+                dev[n++] = { "ms0:/", "ms0:", BROWSE_STATE_EXTERNAL, 0, nullptr, nullptr, nullptr, 0 };
+        }
+
+        if ((isPSPGo && isMSInserted) && (n < maxn))
+            dev[n++] = { "ef0:/", "ef0:", BROWSE_STATE_INTERNAL, 1, nullptr, nullptr, nullptr, 0 };
+
+        if (Net::SmbConfigured() && (n < maxn))
+            dev[n++] = { "smb0:/", "smb0:", BROWSE_STATE_SMB, 0, nullptr, nullptr, nullptr, 0 };
+
+        if (cfg.dev_options) {
+            if (n < maxn)
+                dev[n++] = { "flash0:/", "flash0:/", BROWSE_STATE_FLASH0, 1, "flash0:", "lflash0:0,0", "flashfat0:", 0 };
+            if (n < maxn)
+                dev[n++] = { "flash1:/", "flash1:/", BROWSE_STATE_FLASH1, 1, "flash1:", "lflash0:0,1", "flashfat1:", 0 };
+            if (n < maxn)
+                dev[n++] = { "flash2:/", "flash2:/", BROWSE_STATE_FLASH2, 1, "flash2:", "lflash0:0,2", "flashfat2:", 0 };
+            if (n < maxn)
+                dev[n++] = { "flash3:/", "flash3:/", BROWSE_STATE_FLASH3, 1, "flash3:", "lflash0:0,3", "flashfat3:", 0 };
+            if (!isPSPGo && (n < maxn))
+                dev[n++] = { "disc0:/", "disc0:/", BROWSE_STATE_UMD, 1, nullptr, nullptr, nullptr, 1 };
+        }
+
+        return n;
+    }
+
+    static void AssignBlock(const char *dev, const char *block, const char *fat) {
+        unsigned int ret = 0;
+
+        if ((R_FAILED(ret = sceIoUnassign(dev))) && (ret != 0x80020321))
+            Log::Error("sceIoUnassign(%s) failed: 0x%x\n", dev, ret);
+
+        if (R_FAILED(ret = sceIoAssign(dev, block, fat, IOASSIGN_RDWR, nullptr, 0)))
+            Log::Error("sceIoAssign(%s) failed: 0x%x\n", dev, ret);
+    }
+
     void DisplayMenubar(void) {
+        MenubarDev dev[8];
+        int n = MenubarDevices(dev, 8);
+        int i;
+        /* Seven rows of 30 would run off the screen */
+        int row = (n > 6)? 26 : 30;
+        float text_y = 90 + ((row - (font->glyph->height - 6)) / 2);
+
         G2D::DrawImage(bg_header, pos_x, 18);
         G2D::DrawRect(pos_x, 90, 180, 254, BG_COLOUR);
         G2D::DrawRect(pos_x + 180, 18, 480, 254, G2D_RGBA(0, 0, 0, cfg.dark_theme? 50 : 80));
-        G2D::DrawRect(pos_x, 90 + (30 * selection), 180, 30, SELECTOR_COLOUR);
+        G2D::DrawRect(pos_x, 90 + (row * selection), 180, row, SELECTOR_COLOUR);
 
         G2D::FontSetStyle(1.f, cfg.dark_theme? WHITE : BLACK, INTRAFONT_ALIGN_LEFT);
-        
-        if (isPSPGo) {
-            G2D::DrawImage(icon_sd[cfg.dark_theme], pos_x + 10, 92);
-            G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2), !isMSInserted? "ef0:/" : "ms0:/");
-            
-            if (isMSInserted) {
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 122);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 30, "ef0:/");
-                
-                if (cfg.dev_options) {
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 152);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 60, "flash0:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 182);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 90, "flash1:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 212);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 120, "flash2:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 242);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 150, "flash3:/");
-                }
-            }
-            else {
-                if (cfg.dev_options) {
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 122);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 30, "flash0:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 152);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 60, "flash1:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 182);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 90, "flash2:/");
-                    
-                    G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 212);
-                    G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 120, "flash3:/");
-                }
-            }
-        }
-        else {
-            G2D::DrawImage(icon_sd[cfg.dark_theme], pos_x + 10, 92);
-            G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2), "ms0:/");
-            
-            if (cfg.dev_options) {
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 122);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 30, "flash0:/");
-                
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 152);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 60, "flash1:/");
-                
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 182);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 90, "flash2:/");
-                
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 212);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 120, "flash3:/");
-                
-                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 242);
-                G2D::DrawText(pos_x + 50, 90 + ((30 - (font->glyph->height - 6)) / 2) + 150, "disc0:/");
-            }
+
+        for (i = 0; i < n; i++) {
+            if (dev[i].secure)
+                G2D::DrawImage(icon_secure[cfg.dark_theme], pos_x + 10, 92 + (row * i) - (30 - row) / 2);
+            else
+                G2D::DrawImage(icon_sd[cfg.dark_theme], pos_x + 10, 92 + (row * i) - (30 - row) / 2);
+
+            G2D::DrawText(pos_x + 50, text_y + (row * i), dev[i].label);
         }
     }
 
@@ -96,134 +107,33 @@ namespace GUI {
         else if (ctrl & PSP_CTRL_DOWN)
             selection++;
             
-        if (isPSPGo) {
-            if (cfg.dev_options) {
-                Utils::SetMax(selection, 0, isMSInserted? 5 : 4);
-                Utils::SetMin(selection, isMSInserted? 5 : 4, 0);
-            }
-            else {
-                Utils::SetMax(selection, 0, isMSInserted? 1 : 0);
-                Utils::SetMin(selection, isMSInserted? 1 : 0, 0);
-            }
-        }
-        else {
-            Utils::SetMax(selection, 0, cfg.dev_options? 5 : 0);
-            Utils::SetMin(selection, cfg.dev_options? 5 : 0, 0);
-        }
+        MenubarDev dev[8];
+        int n = MenubarDevices(dev, 8);
+
+        Utils::SetMax(selection, 0, n - 1);
+        Utils::SetMin(selection, n - 1, 0);
         
         if (Utils::IsButtonPressed(PSP_CTRL_ENTER)) {
             unsigned int ret = 0;
+            MenubarDev *chosen = &dev[selection];
 
-            switch (selection) {
-                case 0:
-                    if ((isPSPGo && isMSInserted) || (!isPSPGo)) {
-                        cfg.cwd = "ms0:";
-                        device = BROWSE_STATE_EXTERNAL;
-                    }
-                    else if (isPSPGo && !isMSInserted) {
-                        cfg.cwd = "ef0:";
-                        device = BROWSE_STATE_INTERNAL;
-                    }
-                    break;
+            if (chosen->assign_dev)
+                AssignBlock(chosen->assign_dev, chosen->assign_block, chosen->assign_fs);
 
-                case 1:
-                    if (!(isPSPGo && isMSInserted)) {
-                        if ((R_FAILED(ret = sceIoUnassign("flash0:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash0) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash0:", "lflash0:0,0", "flashfat0:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash0) failed: 0x%x\n", ret);
-                    }
+            if (chosen->umd && (sceUmdCheckMedium() != 0)) {
+                if (R_FAILED(ret = sceUmdActivate(1, "disc0:")))
+                    Log::Error("sceUmdActivate(disc0) failed: 0x%x\n", ret);
 
-                    cfg.cwd = (isPSPGo && isMSInserted)? "ef0:" : "flash0:/";
-                    device = (isPSPGo && isMSInserted)? BROWSE_STATE_INTERNAL : BROWSE_STATE_FLASH0;
-                    break;
-
-                case 2:
-                    if (isPSPGo && isMSInserted) {
-                        if ((R_FAILED(ret = sceIoUnassign("flash0:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash0) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash0:", "lflash0:0,0", "flashfat0:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash0) failed: 0x%x\n", ret);
-                    }
-                    else {
-                        if ((R_FAILED(ret = sceIoUnassign("flash1:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash1) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash1:", "lflash0:0,1", "flashfat1:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash1) failed: 0x%x\n", ret);
-                    }
-
-                    cfg.cwd = (isPSPGo && isMSInserted)? "flash0:/" : "flash1:/";
-                    device = (isPSPGo && isMSInserted)? BROWSE_STATE_FLASH0 : BROWSE_STATE_FLASH1;
-                    break;
-
-                case 3:
-                    if (isPSPGo && isMSInserted) {
-                        if ((R_FAILED(ret = sceIoUnassign("flash1:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash1) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash1:", "lflash0:0,1", "flashfat1:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash1) failed: 0x%x\n", ret);
-                    }
-                    else {
-                        if ((R_FAILED(ret = sceIoUnassign("flash2:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash2) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash2:", "lflash0:0,2", "flashfat2:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash2) failed: 0x%x\n", ret);
-                    }
-
-                    cfg.cwd = (isPSPGo && isMSInserted)? "flash1:/" : "flash2:/";
-                    device = (isPSPGo && isMSInserted)? BROWSE_STATE_FLASH1 : BROWSE_STATE_FLASH2;
-                    break;
-
-                case 4:
-                    if (isPSPGo && isMSInserted) {
-                        if ((R_FAILED(ret = sceIoUnassign("flash2:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash2) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash2:", "lflash0:0,2", "flashfat2:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash2) failed: 0x%x\n", ret);
-                    }
-                    else {
-                        if ((R_FAILED(ret = sceIoUnassign("flash3:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash3) failed: 0x%x\n", ret);
-                            
-                        if (R_FAILED(ret = sceIoAssign("flash3:", "lflash0:0,3", "flashfat3:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash3) failed: 0x%x\n", ret);
-                    }
-
-                    cfg.cwd = (isPSPGo && isMSInserted)? "flash2:/" : "flash3:/";
-                    device = (isPSPGo && isMSInserted)? BROWSE_STATE_FLASH2 : BROWSE_STATE_FLASH3;
-                    break;
-
-                case 5:
-                    if (isPSPGo && isMSInserted) {
-                        if ((R_FAILED(ret = sceIoUnassign("flash3:"))) && (ret != 0x80020321))
-                            Log::Error("sceIoUnassign(flash3) failed: 0x%x\n", ret);
-                        
-                        if (R_FAILED(ret = sceIoAssign("flash3:", "lflash0:0,3", "flashfat3:", IOASSIGN_RDWR, nullptr, 0)))
-                            Log::Error("sceIoAssign(flash3) failed: 0x%x\n", ret);
-
-                        cfg.cwd = "flash3:/";
-                        device = BROWSE_STATE_FLASH3;
-                    }
-                    else if (!isPSPGo) {
-                        if (sceUmdCheckMedium() != 0) {
-                            if (R_FAILED(ret = sceUmdActivate(1, "disc0:")))
-                                Log::Error("sceUmdActivate(disc0) failed: 0x%x\n", ret);
-                            
-                            if (R_FAILED(ret = sceUmdWaitDriveStat(PSP_UMD_READY)))
-                                Log::Error("sceUmdWaitDriveStat() failed: 0x%x\n", ret);
-                        }
-                        
-                        cfg.cwd = "disc0:/";
-                        device = BROWSE_STATE_UMD;
-                    }
-                    break;
+                if (R_FAILED(ret = sceUmdWaitDriveStat(PSP_UMD_READY)))
+                    Log::Error("sceUmdWaitDriveStat() failed: 0x%x\n", ret);
             }
+
+            /* Brings up the access point and loads smb2fs.prx and smb2net.prx. */
+            if ((chosen->state == BROWSE_STATE_SMB) && !Net::StartSmb())
+                return;
+
+            cfg.cwd = chosen->cwd;
+            device = chosen->state;
             
             pos_x -= 10.0;
             pos_x = -180;

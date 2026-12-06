@@ -24,6 +24,7 @@ CMFileManager PSP is a PSP application built using the unofficial PSPSDK and [gl
 - Screenshots in .PNG format. Use L + R to capture a screenshot.
 - Audio Player 16-Bit short 41K - 48K Hz. (FLAC, IT, MOD, MP3, OGG, OPUS, S3M, WAV and XM)
 - FTP connection
+- SMB2 network shares as smb0:/ (optional, see below)
 - Extract archives (7Z, LZMA, RAR, TAR and ZIP)
 
 
@@ -32,6 +33,20 @@ CMFileManager PSP is a PSP application built using the unofficial PSPSDK and [gl
 3. Select a network connection when the Network dialog pops up.
 4. After it is connected successfully, a message will appear saying `FTP Connection established IP:Port`. Use an FTP client like WinSCP and enter the IP and port (1337) and make sure to use anonymous login.
 6. Once an FTP connection is established from your server, you *may* not see any folders or files. If this is the case, you can manually enter the path of the device like `ip:port/ms0:` (A real example would look something like: `127.0.0.1:1337/ms0:`)
+
+
+**SMB Share Instructions (smb0:/):**
+1. Build `smb2fs.prx` and `smb2net.prx` from the `psp` branch of [usmb2](https://github.com/sahlberg/usmb2) (`make -f Makefile.psp && make -f Makefile.psp-net`) and copy both to `ms0:/PSP/GAME/CMFileManager/`, next to `fs_driver.prx`.
+2. Create `ms0:/SYS-CONF/SMB2.CNF` (`ef0:/SYS-CONF/SMB2.CNF` on a PSP Go) with five lines per share:
+```
+NAME=Share
+USERNAME=user
+PASSWORD=password
+SERVER=192.168.0.10
+SHARE=share
+```
+3. `smb0:/` now shows in the menubar. Select it, then pick a network connection when the Network dialog pops up. Each share is a folder named after `NAME`.
+4. Problems are logged to `ms0:/smb2fs.log`. Note that an access point with client (AP) isolation stops the PSP from reaching the server.
 
 
 **Buttons:**

@@ -360,8 +360,8 @@ namespace FS {
         pspIoLseek(srcHandle, 0, PSP_SEEK_SET);
 #endif
 
-        // Make sure we have enough storage to carry out this operation
-        if (Utils::GetFreeStorage() < size) {
+        /* smb0: has no memory-stick free-space query. */
+        if ((device != BROWSE_STATE_SMB) && (Utils::GetFreeStorage() < size)) {
             Log::Error("Not enough storage is available to process this command 0x%x\n", src_path.c_str(), ret);
 #ifdef FS_DEBUG
             sceIoClose(srcHandle);
